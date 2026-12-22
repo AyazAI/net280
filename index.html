@@ -1,0 +1,159 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<link rel="icon" href="data:,">
+<title>net280: a neural network in one post</title>
+<meta name="description" content="280 characters of code and weights that read handwritten digits. Draw one and try it.">
+<style>
+:root{--paper:#fbfcfe;--rule:#cfdcf0;--ink:#16255c;--pen:#1f3fd1;--mark:#d3202f;--soft:#5d6a94}
+*{box-sizing:border-box}
+body{margin:0;background:var(--paper);color:var(--ink);font:17px/1.5 "Avenir Next","Segoe UI",system-ui,sans-serif}
+main{max-width:1080px;margin:auto;padding:44px 24px 72px}
+h1{font-size:clamp(34px,5.4vw,60px);line-height:1.04;letter-spacing:-.03em;margin:0 0 12px;max-width:15ch;text-wrap:balance}
+h2{font-size:26px;letter-spacing:-.015em;margin:0 0 6px}
+p{margin:0 0 14px;max-width:62ch}
+.try{display:grid;grid-template-columns:minmax(0,1fr) 392px;gap:48px;margin-top:34px;align-items:start}
+label{font-weight:600}
+textarea{display:block;width:100%;height:232px;margin:8px 0 10px;padding:16px;border:1.5px solid var(--ink);border-radius:4px;background:#fff;color:var(--ink);font:16px/1.55 ui-monospace,Menlo,Consolas,monospace;word-break:break-all;resize:vertical}
+.row{display:flex;gap:10px;align-items:center;flex-wrap:wrap}
+button{font:600 15px/1 inherit;font-family:inherit;padding:11px 15px;border:1.5px solid var(--ink);border-radius:4px;background:#fff;color:var(--ink);cursor:pointer}
+button:hover{background:#eaf0fc}
+button.main{background:var(--ink);color:#fff}button.main:hover{background:var(--pen)}
+:focus-visible{outline:3px solid var(--pen);outline-offset:2px}
+#count{margin-left:auto;font-variant-numeric:tabular-nums;font-weight:600}
+.bad{color:var(--mark)}
+#pad{display:block;width:100%;aspect-ratio:1;border:1.5px solid var(--ink);border-radius:4px;touch-action:none;cursor:crosshair;background:#fff}
+.answer{display:grid;grid-template-columns:auto 1fr auto;gap:18px;align-items:center;height:132px}
+#out{font:700 118px/1 "Bradley Hand","Segoe Print","Comic Sans MS",cursive;color:var(--mark);min-width:86px;text-align:center}
+#seen{width:84px;height:84px;image-rendering:pixelated;border:1px solid var(--rule)}
+.note{color:var(--soft);font-size:15px;margin:0}
+section{margin-top:64px;border-top:1.5px solid var(--ink);padding-top:26px}
+#wall{display:block;width:100%;margin-top:18px;image-rendering:pixelated}
+#score{font-size:20px;font-weight:600;font-variant-numeric:tabular-nums}
+a{color:var(--pen)}
+@media(max-width:860px){.try{grid-template-columns:minmax(0,1fr);gap:30px}.pad{order:-1}main{padding-top:28px}textarea{height:290px}}
+</style>
+<main>
+<h1>This post is a neural network.</h1>
+<p>The 280 characters below are the whole thing: the code and the trained weights. Draw a digit and they read it.</p>
+<div class="try">
+  <div>
+    <label for="post">The post, running live</label>
+    <textarea id="post" spellcheck="false" autocapitalize="off" autocomplete="off"></textarea>
+    <div class="row"><button class="main" id="copy">Copy the post</button><button id="reset">Restore the original</button><span id="count"></span></div>
+    <p class="note" id="msg" role="status" style="margin-top:12px">Change one letter in the quotes and you change its brain. Or paste in someone else's post.</p>
+  </div>
+  <div class="pad">
+    <canvas id="pad" width="784" height="784" aria-label="Draw a digit from 0 to 9 here"></canvas>
+    <div class="answer"><div id="out" aria-live="polite"></div><p class="note" id="hint">Draw one big digit, 0 to 9.</p><canvas id="seen" width="28" height="28" title="What the network sees: 28 by 28 pixels"></canvas></div>
+    <button id="clear">Clear</button>
+  </div>
+</div>
+<section>
+  <h2>Mark its homework</h2>
+  <p>Run whatever is in the box on the 10,000 digits of the MNIST test set, which it never saw in training. Mistakes turn red.</p>
+  <div class="row"><button class="main" id="run">Run the test</button><span id="score" role="status"></span></div>
+  <canvas id="wall" width="1400" height="0"></canvas>
+</section>
+</main>
+<script>
+const ORIGINAL=`f=$=>{for(s=b=j=0;j<30;++j%3||(s>b&&(b=s,r=j/3-1),s=0))$.map((v,i)=>h+="ໃϩϮȜནԼϼฎ୮Ǐ༭ඛʩଝȰӣΤΆSဠႀǈຏɼϥкณༀվûกȹÓඟйAտဝကǇӐཧǡǁȎଦãПϯѰԉϝȞɉဠԜຣက൚ဌကଐྋၽǡဠϳǱĞqӼǇԞ²ĂஇΧຆ0ӻ༧ɾྌϿମ༦ǯƀӼϯϘကӐΌήpႼƄကཌʇ༨ԸƁฤಅɹྋԵ8ཇϿƎǝ૫ཆ۵ĸŁԾǿӾFསϿԟĤ༤ષ".charCodeAt((i=j*47+(i/84|0)*7+i%28/3)/11)>>i%11&1?v:-v,h=0),s=h*h-s;return r}`
+const $=id=>document.getElementById(id)
+
+// The post is code, and people will paste in posts from strangers. It runs in a worker
+// inside a sandboxed frame with no network access, and is stopped if it hangs.
+const FRAME=`<meta http-equiv="Content-Security-Policy" content="default-src 'none';script-src 'unsafe-inline' 'unsafe-eval' blob:;worker-src blob:"><script>
+let w,timer;const src='let g;onmessage=e=>{const m=e.data;try{if(m.code!=null){self.f=undefined;const v=(0,eval)(m.code);g=typeof v=="function"?v:self.f;if(typeof g!="function")throw Error("no function f found");postMessage({ready:m.id})}else postMessage({id:m.id,r:m.xs.map(x=>g(x))})}catch(x){postMessage({id:m.id,err:String(x.message||x)})}}'
+const url=URL.createObjectURL(new Blob([src]));let code
+function boot(id){w&&w.terminate();w=new Worker(url);w.onmessage=e=>{clearTimeout(timer);parent.postMessage(e.data,'*')};w.postMessage({code,id})}
+onmessage=e=>{const m=e.data;if(m.code!=null)code=m.code
+clearTimeout(timer);timer=setTimeout(()=>{w.terminate();w=0;parent.postMessage({id:m.id,err:'stopped: it took too long'},'*')},8000)
+m.code!=null||!w?boot(m.id):0;if(m.code==null)w.postMessage(m)}
+parent.postMessage({up:1},'*')<\/script>`
+const frame=document.createElement('iframe');frame.sandbox='allow-scripts';frame.hidden=true;frame.srcdoc=FRAME
+let next=1;const waiting=new Map;let up;const ready=new Promise(r=>up=r)
+addEventListener('message',e=>{if(e.source!==frame.contentWindow)return
+  if(e.data.up)return up()
+  const id=e.data.ready||e.data.id,p=waiting.get(id);if(!p)return;waiting.delete(id)
+  e.data.err?p[1](Error(e.data.err)):p[0](e.data.r)})
+document.body.append(frame)
+const ask=async m=>{await ready;const id=next++;return new Promise((y,n)=>{waiting.set(id,[y,n]);frame.contentWindow.postMessage({...m,id},'*')})}
+
+// X counts most scripts below U+1100 as one character and the rest as two.
+function xLength(s){let n=0;for(const c of s.normalize('NFC')){const p=c.codePointAt();n+=p<4352||p>=8192&&p<8206||p>=8208&&p<8224||p>=8242&&p<8248?1:2}return n}
+
+const post=$('post'),say=(t,bad)=>{$('msg').textContent=t;$('msg').className='note'+(bad?' bad':'')}
+const HELP=$('msg').textContent
+let loaded=false,run=0
+async function load(){
+  run++;$('run').textContent='Run the test'
+  const s=post.value.trim(),n=xLength(s);$('count').textContent=n+' / 280';$('count').className=n>280?'bad':''
+  loaded=false
+  try{await ask({code:s});if(s!==post.value.trim())return;loaded=true;say(s===ORIGINAL?HELP:'Running your version.');read()}
+  catch(e){if(s===post.value.trim()){say('This version does not run: '+e.message,1);$('out').textContent=''}}
+}
+post.value=ORIGINAL
+let debounce;post.oninput=()=>{clearTimeout(debounce);debounce=setTimeout(load,200)}
+$('reset').onclick=()=>{post.value=ORIGINAL;load()}
+$('copy').onclick=async()=>{try{await navigator.clipboard.writeText(post.value.trim())}catch{post.select();document.execCommand('copy')}$('copy').textContent='Copied';setTimeout(()=>$('copy').textContent='Copy the post',1400)}
+
+const pad=$('pad'),g=pad.getContext('2d'),seen=$('seen'),sg=seen.getContext('2d',{willReadFrequently:true})
+let strokes=[],pen=null
+function trace(c,pts){c.beginPath();c.moveTo(...pts[0]);for(const p of pts)c.lineTo(...p);c.stroke()}
+function paint(){
+  g.fillStyle='#fff';g.fillRect(0,0,784,784);g.strokeStyle='#cfdcf0';g.lineWidth=1.5;g.beginPath()
+  for(let i=1;i<14;i++){g.moveTo(i*56,0);g.lineTo(i*56,784);g.moveTo(0,i*56);g.lineTo(784,i*56)}g.stroke()
+  g.strokeStyle='#1f3fd1';g.lineWidth=50;g.lineCap=g.lineJoin='round';strokes.forEach(s=>trace(g,s))
+}
+// Same framing as MNIST: fit the ink in a 20 pixel box, then centre it by weight in 28 by 28.
+function pixels(){
+  const all=strokes.flat(),xs=all.map(p=>p[0]),ys=all.map(p=>p[1]),x0=Math.min(...xs),y0=Math.min(...ys)
+  const PEN=2.3,k=(20-PEN)/Math.max(Math.max(...xs)-x0,Math.max(...ys)-y0,40)
+  const draw=(dx,dy)=>{sg.setTransform(1,0,0,1,0,0);sg.fillStyle='#000';sg.fillRect(0,0,28,28);sg.strokeStyle='#fff';sg.lineWidth=PEN;sg.lineCap=sg.lineJoin='round'
+    strokes.forEach(s=>trace(sg,s.map(([x,y])=>[(x-x0)*k+4+dx,(y-y0)*k+4+dy])))
+    const d=sg.getImageData(0,0,28,28).data;return Array.from({length:784},(_,i)=>d[i*4])}
+  let a=draw(0,0),m=0,mx=0,my=0;a.forEach((v,i)=>{m+=v;mx+=v*(i%28+.5);my+=v*((i/28|0)+.5)})
+  return draw(Math.round(14-mx/m),Math.round(14-my/m))
+}
+let busy=false,again=false
+async function read(){
+  if(!strokes.length||!loaded)return
+  if(busy){again=true;return}
+  busy=true;const at=strokes
+  try{const[r]=await ask({xs:[pixels()]});if(strokes===at){$('out').textContent=r===undefined?'?':String(r).slice(0,2);$('hint').textContent='It reads this from the small picture.'}}
+  catch(e){if(strokes===at){$('out').textContent='?';$('hint').textContent=post.value.trim()===ORIGINAL?'No answer yet. Keep drawing.':'No answer: '+e.message}}
+  busy=false;if(again){again=false;read()}
+}
+const at=e=>{const b=pad.getBoundingClientRect();return[(e.clientX-b.left)/b.width*784,(e.clientY-b.top)/b.height*784]}
+let idle=0
+pad.onpointerdown=e=>{pad.setPointerCapture(e.pointerId);if(Date.now()-idle>1600)clear();pen=[at(e)];strokes.push(pen);paint();read()}
+pad.onpointermove=e=>{if(pen){pen.push(at(e));paint();read()}}
+pad.onpointerup=pad.onpointercancel=()=>{if(pen){pen=null;idle=Date.now();read()}}
+function clear(){strokes=[];paint();sg.setTransform(1,0,0,1,0,0);sg.fillStyle='#000';sg.fillRect(0,0,28,28);$('out').textContent='';$('hint').textContent='Draw one big digit, 0 to 9.'}
+$('clear').onclick=clear
+
+let data
+async function test(){
+  if($('run').textContent==='Stop'){run++;$('run').textContent='Run the test';return}
+  const mine=++run,wall=$('wall'),COLS=100
+  $('run').textContent='Stop';$('score').textContent='Loading the test digits'
+  try{
+    data??=new Uint8Array(await new Response((await fetch('t10k.bin.gz')).body.pipeThrough(new DecompressionStream('gzip'))).arrayBuffer())
+  }catch{$('run').textContent='Run the test';$('score').textContent='Could not load t10k.bin.gz. Serve this folder over http to run the test.';return}
+  wall.height=1400;const c=wall.getContext('2d'),tile=new OffscreenCanvas(28,28),tc=tile.getContext('2d');let ok=0
+  for(let i=0;i<10000&&mine===run;i+=50){
+    const xs=[];for(let j=i;j<i+50;j++)xs.push(Array.from(data.subarray(10000+j*784,10784+j*784)))
+    let r;try{r=await ask({xs})}catch(e){$('score').textContent='Stopped: '+e.message;break}
+    if(mine!==run)return
+    xs.forEach((x,j)=>{const n=i+j,good=r[j]===data[n];ok+=good
+      const im=new ImageData(28,28);x.forEach((v,p)=>im.data.set(good?[22,37,92,v]:[211,32,47,v],p*4));tc.putImageData(im,0,0)
+      const X=n%COLS*14,Y=(n/COLS|0)*14;if(!good){c.fillStyle='#fbd9dc';c.fillRect(X,Y,14,14)}c.drawImage(tile,X,Y,14,14)})
+    const n=i+50;$('score').textContent=`${ok.toLocaleString('en')} right out of ${n.toLocaleString('en')}: ${(ok/n*100).toFixed(1)}%`
+  }
+  if(mine===run)$('run').textContent='Run the test'
+}
+$('run').onclick=test
+clear();load()
+</script>
+</html>
